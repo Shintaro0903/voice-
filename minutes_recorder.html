@@ -77,6 +77,12 @@ audio{width:100%;margin:6px 0 10px}
 .radio label{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
 .radio input{margin-top:5px}
 .check{display:flex;gap:8px;align-items:center;margin:10px 0}
+.meta-grid{display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:center}
+.meta-grid label.f{margin:0}
+.tabs{display:flex;background:var(--soft);border-radius:10px;padding:3px;margin:14px 0 10px}
+.tab{flex:1;font:inherit;font-size:14.5px;border:0;background:none;color:var(--sub);padding:8px;border-radius:8px;cursor:pointer}
+.tab.on{background:var(--card);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+#dMinutes{font-size:15px}
 </style>
 </head>
 <body>
@@ -96,7 +102,7 @@ audio{width:100%;margin:6px 0 10px}
       <div class="timer" id="timer">00:00:00</div>
       <button class="recbtn" id="recBtn" aria-label="録音"><span class="dot"></span></button>
       <div class="meter"><i id="meter"></i></div>
-      <div class="hint" id="recHint">録音中は画面を消さず、Safariを表示したままにしてください</div>
+      <div class="hint" id="recHint">録音中は画面を消さず、ブラウザを表示したままにしてください</div>
     </div>
   </div>
 
@@ -130,21 +136,47 @@ audio{width:100%;margin:6px 0 10px}
       <div class="ptext" id="dPText"></div>
     </div>
 
-    <label class="f" for="dText">文字起こし（編集できます）</label>
-    <textarea id="dText" placeholder="文字起こしが終わるとここに表示されます"></textarea>
-    <div class="row" style="margin-top:10px">
-      <button class="btn pri" id="dCopyAI">議事録用にコピー</button>
-      <button class="btn" id="dCopy">本文コピー</button>
+    <div class="card">
+      <div class="meta-grid">
+        <label class="f" for="mPlace">場所</label><input type="text" id="mPlace" placeholder="例：本社 会議室A">
+        <label class="f" for="mMembers">出席者</label><input type="text" id="mMembers" placeholder="例：山田、佐藤、田中">
+        <label class="f" for="mWriter">記録者</label><input type="text" id="mWriter" placeholder="例：慎太郎">
+      </div>
     </div>
-    <div class="row" style="margin-top:8px">
-      <button class="btn" id="dSaveTxt">テキスト保存</button>
+
+    <div class="tabs">
+      <button class="tab on" data-tab="minutes">議事録</button>
+      <button class="tab" data-tab="raw">文字起こし</button>
+    </div>
+
+    <div id="paneMinutes">
+      <textarea id="dMinutes" placeholder="文字起こしが終わると、議事録の形に自動で整えて表示します"></textarea>
+      <div class="small" style="margin-top:4px">決定事項・ToDoは発言から自動で拾った候補です。不要な行は消して、足りない分は書き足してください。</div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn pri" id="dCopyMin">議事録をコピー</button>
+        <button class="btn" id="dSaveDoc">Wordで保存</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn" id="dRebuild">議事録を作り直す</button>
+        <button class="btn" id="dCopyAI">AIで清書用にコピー</button>
+      </div>
+    </div>
+
+    <div id="paneRaw" style="display:none">
+      <textarea id="dText" placeholder="文字起こしが終わるとここに表示されます"></textarea>
+      <div class="row" style="margin-top:10px">
+        <button class="btn" id="dCopy">本文コピー</button>
+        <button class="btn" id="dSaveTxt">テキスト保存</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn" id="dRegen">置換辞書を適用し直す</button>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:18px">
       <button class="btn" id="dSaveAudio">音声を保存</button>
-    </div>
-    <div class="row" style="margin-top:8px">
-      <button class="btn" id="dRegen">置換辞書を適用し直す</button>
       <button class="btn danger" id="dDel">削除</button>
     </div>
-    <div class="note">「議事録用にコピー」は、議事録作成の指示文付きでコピーします。Claudeなどに貼り付けると、要点・決定事項・ToDoの形に整えられます。</div>
   </div>
 </div>
 
@@ -173,7 +205,7 @@ audio{width:100%;margin:6px 0 10px}
     <div class="row">
       <button class="btn" id="btnClearModel">ダウンロード済みモデルを削除</button>
     </div>
-    <div class="note">録音・文字起こしはこのiPhoneのSafari内にだけ保存され、外部には送信されません。インターネットを使うのは、初回のモデルダウンロードの時だけです。<br>※Safariの「履歴とWebサイトデータを消去」をすると録音も消えます。大事な録音は「音声を保存」でファイルに残してください。</div>
+    <div class="note">録音・文字起こしはこのiPhoneのブラウザ内にだけ保存され、外部には送信されません。インターネットを使うのは、初回のモデルダウンロードの時だけです。<br>※ブラウザの閲覧履歴・サイトデータを消去をすると録音も消えます。大事な録音は「音声を保存」でファイルに残してください。</div>
   </div>
 </div>
 
@@ -281,9 +313,12 @@ registerProcessor('pcm-tap',P);`;
 
 async function startRecording(){
   let stream;
+  if(!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    toast('この開き方では録音できません。GitHub Pagesなど https:// のURLをブラウザで開いてください',6000); return;
+  }
   try{
     stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:true,autoGainControl:true,channelCount:1}});
-  }catch(e){ toast('マイクを使えませんでした。Safariの設定でマイクを許可してください',4000); return; }
+  }catch(e){ toast('マイクを使えませんでした。iPhoneの「設定」→ 使っているブラウザ（Chromeなど）→「マイク」をオンにしてください',6000); return; }
   try{ navigator.storage && navigator.storage.persist && navigator.storage.persist(); }catch(e){}
 
   const id = 'r'+Date.now();
@@ -323,7 +358,7 @@ async function startRecording(){
   keepAwake(true);
   $('recBtn').classList.add('on');
   $('title').disabled=true;
-  $('recHint').textContent='録音中…画面を消さず、他のアプリに切り替えないでください';
+  $('recHint').textContent='録音中…画面を消さず、他のアプリやタブに切り替えないでください';
   tick();
 }
 function tick(){
@@ -497,6 +532,71 @@ function applyDict(t){
   for(const [a,b] of store.get('dict',[])){ if(a) t=t.split(a).join(b||''); }
   return t;
 }
+/* ---------- 議事録の自動整形 ---------- */
+const DECIDE_RE = /(決定|決まり|決めました|決めましょう|確定|合意|承認|了承|にしましょう|で行きましょう|でいきましょう|ということで(お願い|よろしく)|方向で(進め|行き|いき))/;
+const TODO_RE = /(までに|お願いします|お願いいたします|お願いできますか|やっておきます|対応します|対応お願い|確認します|確認しておきます|確認お願い|送ります|送っておきます|連絡します|連絡しておきます|準備します|手配します|調べておきます|共有します|宿題|担当)/;
+const PENDING_RE = /(保留|持ち越し|次回(また|に)|検討します|検討しましょう|改めて|継続審議|後日)/;
+const WD = ['日','月','火','水','木','金','土'];
+function cleanSentences(segs){
+  const out=[]; let prev='';
+  for(const s of segs){
+    const t=applyDict(cleanSeg(s.text)); if(!t || t===prev) continue; prev=t;
+    // 1つの区切りに複数文があれば分ける
+    const parts=t.split(/(?<=[。！？!?])/).map(x=>x.trim()).filter(Boolean);
+    for(const p of parts) out.push({start:s.start, text:p});
+  }
+  return out;
+}
+function uniqPush(arr, t){ const k=t.replace(/[、。\s]/g,''); if(k.length>=6 && !arr.some(a=>a.replace(/[、。\s]/g,'')===k)) arr.push(t); }
+function buildMinutes(r){
+  const sents = cleanSentences(r.segments||[]);
+  const st=new Date(r.createdAt), en=new Date(r.createdAt + (r.duration||0)*1000);
+  const mins=Math.max(1,Math.round((r.duration||0)/60));
+  const date=`${st.getFullYear()}年${st.getMonth()+1}月${st.getDate()}日（${WD[st.getDay()]}）`;
+  const time=`${pad(st.getHours())}:${pad(st.getMinutes())}〜${pad(en.getHours())}:${pad(en.getMinutes())}（約${mins}分）`;
+  const m=r.meta||{};
+  const L=[];
+  L.push('議事録','');
+  L.push(`会議名：${r.title}`);
+  L.push(`日　時：${date} ${time}`);
+  L.push(`場　所：${m.place||''}`);
+  L.push(`出席者：${m.members||''}`);
+  L.push(`記録者：${m.writer||''}`);
+  if(!sents.length){ L.push('','（文字起こしが終わると、ここに議事内容が入ります）'); return L.join('\n'); }
+
+  const dec=[], todo=[], pend=[];
+  for(const s of sents){
+    if(DECIDE_RE.test(s.text)) uniqPush(dec, s.text);
+    else if(TODO_RE.test(s.text)) uniqPush(todo, s.text);
+    else if(PENDING_RE.test(s.text)) uniqPush(pend, s.text);
+  }
+  const list=(title,arr)=>{ L.push('',`■ ${title}`); if(arr.length) arr.forEach(t=>L.push(`・${t}`)); else L.push('・（なし）'); };
+  list('決定事項', dec);
+  list('ToDo・宿題', todo);
+  list('保留・次回持ち越し', pend);
+
+  // 議事内容：5分ごとに段落化
+  L.push('','■ 議事内容');
+  const SPAN=300; let curKey=-1, para='';
+  const flush=()=>{ if(para){ L.push(para); para=''; } };
+  for(const s of sents){
+    const k=Math.floor(s.start/SPAN);
+    if(k!==curKey){
+      flush(); curKey=k;
+      const a=k*SPAN, b=Math.min((k+1)*SPAN, Math.ceil(r.duration||((k+1)*SPAN)));
+      L.push('',`【${fmtTs(a)}〜${fmtTs(b)}】`);
+    }
+    para += s.text + (/[。！？!?」]$/.test(s.text)?'':'。');
+  }
+  flush();
+  return L.join('\n');
+}
+function refreshMinutes(r, force){
+  if(r.minutesEdited && !force) return;
+  r.minutes=buildMinutes(r); r.minutesEdited=false;
+  if(cur && cur.id===r.id) $('dMinutes').value=r.minutes;
+}
+
 function buildText(segs){
   const ts = store.get('ts',true); const out=[]; let prev='';
   for(const s of segs){
@@ -663,7 +763,7 @@ $('sBack').onclick=()=>{
 };
 
 /* ---------- 起動 ---------- */
-if(!window.indexedDB || !navigator.mediaDevices){ toast('このブラウザには対応していません。iPhoneのSafariで開いてください',6000); }
+if(!window.isSecureContext || !navigator.mediaDevices){ $('recHint').textContent='⚠ この開き方では録音できません。https:// のURL（GitHub Pagesなど）をChromeやSafariで開いてください'; }
 renderList();
 </script>
 </body>
