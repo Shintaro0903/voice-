@@ -578,10 +578,19 @@ $('dRegen').onclick=async()=>{
 };
 
 /* ---------- 文字起こし ---------- */
+// 同じ言葉の繰り返し（文字起こしの暴走）をまとめる
+function collapseRepeats(t){
+  let prev;
+  do{ prev=t; t=t.replace(/(.{1,20}?)(?:[、,。\s]*\1){2,}/g,'$1'); }while(t!==prev);
+  return t;
+}
 function cleanSeg(t){
   t=(t||'').trim();
   if(!t) return '';
   if(HALLUCINATIONS.some(h=>t.includes(h)) && t.length<40) return '';
+  t=collapseRepeats(t);
+  // 種類の少ない文字ばかりの長文は暴走とみなして捨てる
+  if(t.length>40 && new Set(t).size/t.length < 0.12) return '';
   return t;
 }
 function applyDict(t){
@@ -684,7 +693,7 @@ async function load(model, safe){
   if(!asr) await loadWasm(model);
   loaded=model; postMessage({type:'ready', device});
 }
-const OPTS = { language:'japanese', task:'transcribe', chunk_length_s:30, stride_length_s:5, return_timestamps:true };
+const OPTS = { language:'japanese', task:'transcribe', chunk_length_s:30, stride_length_s:5, return_timestamps:true, no_repeat_ngram_size:5, max_new_tokens:200 };
 self.onmessage = async e=>{
   const m=e.data;
   try{
@@ -736,6 +745,12 @@ async function loadBlocks(id, from, to){
   for(const a of parts){ for(let i=0;i<a.length;i++) f[o+i]=a[i]/32768; o+=a.length; }
   return f;
 }
+// 小さい声の録音を聞き取りやすい音量にそろえる
+function normalize(f){
+  let peak=0; for(let i=0;i<f.length;i++){ const a=f[i]<0?-f[i]:f[i]; if(a>peak) peak=a; }
+  if(peak<0.02 || peak>0.5) return;
+  const g=Math.min(8, 0.7/peak); for(let i=0;i<f.length;i++) f[i]*=g;
+}
 function rms(f){ let s=0; for(let i=0;i<f.length;i+=8) s+=f[i]*f[i]; return Math.sqrt(s/Math.max(1,f.length/8)); }
 
 $('dRun').onclick=async()=>{
@@ -767,6 +782,7 @@ $('dRun').onclick=async()=>{
       $('dProg').style.width=(from/r.blocks*100)+'%';
       const audio = await loadBlocks(r.id, from, to);
       if(audio.length > SR/2 && rms(audio) > 0.002){
+        normalize(audio);
         const res = await ask(w,{type:'run',audio},[audio.buffer]);
         if(!trans.running) break;
         const off=from*10;
