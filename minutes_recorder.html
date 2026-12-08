@@ -63,7 +63,7 @@ h2{font-size:15px;margin:22px 0 6px;color:var(--sub);font-weight:600}
 audio{width:100%;margin:6px 0 10px}
 .prog{height:8px;background:var(--soft);border-radius:4px;overflow:hidden;margin:10px 0 6px}
 .prog i{display:block;height:100%;width:0;background:var(--ok);transition:width .3s}
-.ptext{font-size:13px;color:var(--sub);min-height:1.4em}
+.ptext{font-size:13px;color:var(--sub);min-height:1.4em;white-space:pre-wrap;word-break:break-all;user-select:text;-webkit-user-select:text}
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 28px);transform:translateX(-50%);
   background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;
   opacity:0;transition:opacity .2s;pointer-events:none;z-index:50;max-width:90vw}
@@ -194,6 +194,7 @@ audio{width:100%;margin:6px 0 10px}
       <label><input type="radio" name="model" value="small"><div><b>高精度</b><div class="small">初回ダウンロード 約250MB。精度は上がるが、処理時間は標準の2〜3倍</div></div></label>
     </div>
     <label class="check"><input type="checkbox" id="optTs"> 文字起こしに時刻 [00:00] を付ける</label>
+    <label class="check"><input type="checkbox" id="optSafe"> 互換モード（文字起こしでエラーが出る端末向け。処理は遅くなります）</label>
 
     <h2>置換辞書</h2>
     <div class="small">よく誤変換される言葉を登録すると、文字起こし後に自動で直します（例：オーリーク → オーリック）</div>
@@ -461,6 +462,12 @@ async function openDetail(id){
   if(blob){ audioUrl=URL.createObjectURL(blob); $('dAudio').src=audioUrl; $('dAudio').style.display=''; $('dSaveAudio').disabled=false; }
   else { $('dAudio').removeAttribute('src'); $('dAudio').style.display='none'; $('dSaveAudio').disabled=true; }
   $('dText').value = cur.text || '';
+  if(!cur.meta){ cur.meta={writer:store.get('lastWriter','')}; }
+  $('mPlace').value=cur.meta.place||''; $('mMembers').value=cur.meta.members||'';
+  $('mWriter').value=cur.meta.writer||'';
+  if(!cur.minutes) refreshMinutes(cur);
+  $('dMinutes').value = cur.minutes || '';
+  showTab('minutes');
   updateTransUI();
   $('detail').classList.add('on'); $('main').style.display='none'; window.scrollTo(0,0);
 }
@@ -485,14 +492,63 @@ function updateTransUI(){
 let saveT;
 $('dText').addEventListener('input',()=>{ if(!cur) return; clearTimeout(saveT); const r=cur; saveT=setTimeout(()=>{ r.text=$('dText').value; putRec(r); },600); });
 
-async function copyText(t){
+function showTab(name){
+  document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on', b.dataset.tab===name));
+  $('paneMinutes').style.display = name==='minutes'?'':'none';
+  $('paneRaw').style.display = name==='raw'?'':'none';
+}
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
+
+// 場所・出席者・記録者を変えたら議事録の見出しに反映
+let metaT;
+['mPlace','mMembers','mWriter'].forEach(id=>$(id).addEventListener('input',()=>{
+  if(!cur) return; const r=cur;
+  r.meta={place:$('mPlace').value.trim(), members:$('mMembers').value.trim(), writer:$('mWriter').value.trim()};
+  store.set('lastWriter', r.meta.writer);
+  clearTimeout(metaT); metaT=setTimeout(()=>{
+    if(r.minutesEdited){
+      // 手直し済みなら見出し行だけ差し替える
+      r.minutes=(r.minutes||'').replace(/^場　所：.*$/m,`場　所：${r.meta.place}`).replace(/^出席者：.*$/m,`出席者：${r.meta.members}`).replace(/^記録者：.*$/m,`記録者：${r.meta.writer}`);
+      if(cur && cur.id===r.id) $('dMinutes').value=r.minutes;
+    } else refreshMinutes(r);
+    putRec(r);
+  },500);
+}));
+let minT;
+$('dMinutes').addEventListener('input',()=>{ if(!cur) return; clearTimeout(minT); const r=cur; minT=setTimeout(()=>{ r.minutes=$('dMinutes').value; r.minutesEdited=true; putRec(r); },600); });
+$('dRebuild').onclick=async()=>{
+  if(!cur.segments || !cur.segments.length){ toast('文字起こしがまだありません'); return; }
+  if(cur.minutesEdited && !confirm('手で直した部分は元に戻ります。よろしいですか？')) return;
+  refreshMinutes(cur,true); await putRec(cur); toast('作り直しました');
+};
+$('dCopyMin').onclick=()=>copyText($('dMinutes').value, 'dMinutes');
+$('dSaveDoc').onclick=()=>{
+  const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const lines=$('dMinutes').value.split('\n'); let body='';
+  lines.forEach((ln,i)=>{
+    if(i===0 && ln.trim()==='議事録') body+='<h1>議事録</h1>';
+    else if(/^■/.test(ln)) body+=`<h2>${esc(ln.replace(/^■\s*/,''))}</h2>`;
+    else if(/^【.*】$/.test(ln)) body+=`<h3>${esc(ln)}</h3>`;
+    else if(/^(会議名|日　時|場　所|出席者|記録者)：/.test(ln)){ const [k,...v]=ln.split('：'); body+=`<p class="h"><b>${esc(k)}</b>　${esc(v.join('：'))}</p>`; }
+    else if(ln.trim()) body+=`<p>${esc(ln)}</p>`;
+  });
+  const html=`<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>${esc(cur.title)}</title>
+<style>@page{size:A4;margin:20mm 18mm}body{font-family:"游明朝","Yu Mincho",serif;font-size:10.5pt;line-height:1.7}
+h1{font-size:18pt;text-align:center;letter-spacing:.3em;border-bottom:1.5pt solid #333;padding-bottom:4pt}
+h2{font-size:12pt;border-left:4pt solid #333;padding-left:6pt;margin-top:14pt}h3{font-size:10.5pt;color:#555;margin:10pt 0 2pt}
+p{margin:2pt 0}p.h{margin:1pt 0}</style></head><body>${body}</body></html>`;
+  download(new Blob(['﻿'+html],{type:'application/msword'}), safeName(cur.title)+'_議事録.doc');
+};
+
+async function copyText(t, taId='dText'){
   try{ await navigator.clipboard.writeText(t); toast('コピーしました'); }
-  catch(e){ const ta=$('dText'); ta.focus(); ta.select(); toast('自動コピーできませんでした。選択された文字をコピーしてください',3500); }
+  catch(e){ const ta=$(taId); ta.focus(); ta.select(); toast('自動コピーできませんでした。選択された文字をコピーしてください',3500); }
 }
 $('dCopy').onclick=()=>copyText($('dText').value);
 $('dCopyAI').onclick=()=>{
   const body=$('dText').value.trim(); if(!body){ toast('文字起こしがまだありません'); return; }
-  copyText(`${AI_PROMPT}\n【会議名】${cur.title}\n【日時】${fmtDate(cur.createdAt)}（${fmtDur(cur.duration)}）\n\n【文字起こし】\n${body}`);
+  const m=cur.meta||{};
+  copyText(`${AI_PROMPT}\n【会議名】${cur.title}\n【日時】${fmtDate(cur.createdAt)}（${fmtDur(cur.duration)}）\n【場所】${m.place||''}\n【出席者】${m.members||''}\n\n【文字起こし】\n${body}`, 'dMinutes');
 };
 function download(blob,name){
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name;
@@ -518,7 +574,7 @@ $('dDel').onclick=async()=>{
 $('dRegen').onclick=async()=>{
   if(!cur.segments.length){ toast('文字起こしがまだありません'); return; }
   if(cur.text && !confirm('手で直した部分は元に戻ります。よろしいですか？')) return;
-  cur.text=buildText(cur.segments); $('dText').value=cur.text; await putRec(cur); toast('作り直しました');
+  cur.text=buildText(cur.segments); $('dText').value=cur.text; refreshMinutes(cur); await putRec(cur); toast('作り直しました');
 };
 
 /* ---------- 文字起こし ---------- */
@@ -609,35 +665,51 @@ function buildText(segs){
 const WORKER_SRC = `
 import { pipeline, env } from '${TJS_URL}';
 env.allowLocalModels = false;
-let asr=null, loaded='';
-async function load(model){
+let asr=null, loaded='', device='';
+const progress_callback = d=>{ if(d.status==='progress_total') postMessage({type:'dl', progress:d.progress}); };
+async function loadWasm(model){
+  asr = await pipeline('automatic-speech-recognition', model, { device:'wasm', dtype:'q8', progress_callback });
+  device='wasm';
+}
+async function load(model, safe){
   if(asr && loaded===model) return;
-  const progress_callback = d=>{ if(d.status==='progress_total') postMessage({type:'dl', progress:d.progress, loaded:d.loaded, total:d.total}); };
-  let device='wasm';
-  if(self.navigator && navigator.gpu){
+  asr=null;
+  if(!safe && self.navigator && navigator.gpu){
     try{
       asr = await pipeline('automatic-speech-recognition', model, { device:'webgpu', dtype:{encoder_model:'fp32', decoder_model_merged:'q4'}, progress_callback });
       device='webgpu';
     }catch(e){ asr=null; }
   }
-  if(!asr) asr = await pipeline('automatic-speech-recognition', model, { device:'wasm', dtype:'q8', progress_callback });
+  if(!asr) await loadWasm(model);
   loaded=model; postMessage({type:'ready', device});
 }
+const OPTS = { language:'japanese', task:'transcribe', chunk_length_s:30, stride_length_s:5, return_timestamps:true };
 self.onmessage = async e=>{
   const m=e.data;
   try{
-    if(m.type==='load') await load(m.model);
+    if(m.type==='load') await load(m.model, m.safe);
     if(m.type==='run'){
-      const out = await asr(m.audio, { language:'japanese', task:'transcribe', chunk_length_s:30, stride_length_s:5, return_timestamps:true });
-      postMessage({type:'result', chunks:(out.chunks||[]).map(c=>({start:c.timestamp[0], end:c.timestamp[1], text:c.text})), text:out.text});
+      let out;
+      try{ out = await asr(m.audio, OPTS); }
+      catch(err){
+        if(device!=='webgpu') throw err;
+        // GPU処理で失敗したら互換モードに切り替えてやり直す
+        postMessage({type:'switch'});
+        await loadWasm(loaded);
+        out = await asr(m.audio, OPTS);
+      }
+      postMessage({type:'result', device, chunks:(out.chunks||[]).map(c=>({start:c.timestamp[0], end:c.timestamp[1], text:c.text}))});
     }
-  }catch(err){ postMessage({type:'error', message:String(err && err.message || err)}); }
-};`;
+  }catch(err){ postMessage({type:'error', message:String(err && (err.message||err)) + ' [' + device + ']'}); }
+};
+self.addEventListener('unhandledrejection', ev=>postMessage({type:'error', message:String(ev.reason && (ev.reason.message||ev.reason))}));`;
 
 const trans = { running:false, worker:null, model:'' };
 function getWorker(){
   if(!trans.worker){
     trans.worker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC],{type:'text/javascript'})),{type:'module'});
+    trans.worker.onerror = ev=>{ ev.preventDefault && ev.preventDefault();
+      if(trans.reject) trans.reject(new Error('文字起こし部品を読み込めませんでした（ネット接続や社内のフィルタで cdn.jsdelivr.net がブロックされている可能性） '+(ev.message||''))); };
     trans.model='';
   }
   return trans.worker;
@@ -647,7 +719,8 @@ function ask(w, msg, transfer){
     trans.reject = rej;
     const h = e=>{
       const d=e.data;
-      if(d.type==='dl'){ $('dPText').textContent=`モデルをダウンロード中… ${Math.round(d.progress)}%（初回のみ）`; $('dProg').style.width=d.progress+'%'; return; }
+      if(d.type==='dl'){ $('dPText').textContent=`モデルをダウンロード中… ${Math.round(d.progress||0)}%（初回のみ）`; $('dProg').style.width=(d.progress||0)+'%'; return; }
+      if(d.type==='switch'){ $('dPText').textContent='この端末に合わせて互換モードに切り替えています…'; return; }
       w.removeEventListener('message',h);
       d.type==='error' ? rej(new Error(d.message)) : res(d);
     };
@@ -668,7 +741,7 @@ $('dRun').onclick=async()=>{
   if(trans.running || !cur) return;
   if(cur.status==='done'){
     if(!confirm('最初から文字起こしし直しますか？（今の文字起こしは上書きされます）')) return;
-    cur.segments=[]; cur.doneBlocks=0; cur.status='new';
+    cur.segments=[]; cur.doneBlocks=0; cur.status='new'; cur.minutesEdited=false;
   }
   if(!cur.blocks){ toast('音声データがありません'); return; }
   const r=cur; trans.running=true; trans.recId=r.id; updateTransUI(); keepAwake(true);
@@ -677,7 +750,7 @@ $('dRun').onclick=async()=>{
   try{
     if(trans.model!==model){
       $('dPText').textContent='モデルを準備しています…';
-      await ask(w,{type:'load',model}); trans.model=model;
+      await ask(w,{type:'load',model,safe:store.get('safe',false)}); trans.model=model;
     }
     const t0=Date.now(), startDone=r.doneBlocks;
     while(r.doneBlocks < r.blocks && trans.running){
@@ -693,7 +766,7 @@ $('dRun').onclick=async()=>{
         const off=from*10;
         for(const c of res.chunks){ r.segments.push({start:off+(c.start||0), end:off+(c.end??c.start??0), text:c.text}); }
       }
-      r.doneBlocks=to; r.text=buildText(r.segments);
+      r.doneBlocks=to; r.text=buildText(r.segments); refreshMinutes(r);
       await putRec(r);
       if(cur && cur.id===r.id){ $('dText').value=r.text; }
     }
@@ -702,16 +775,21 @@ $('dRun').onclick=async()=>{
     const msg=String(err.message||err);
     if(msg==='aborted') return;
     console.error(err);
-    toast(/fetch|network|Failed to load/i.test(msg)? '初回のモデルダウンロードにはインターネット接続が必要です' : 'エラー：'+msg.slice(0,80), 5000);
+    const friendly = /fetch|network|Failed to load|ブロック/i.test(msg) ? 'モデルを読み込めませんでした。インターネット接続（社内Wi-Fiのフィルタ）を確認してください'
+      : /memory|allocat|OOM|out of/i.test(msg) ? 'メモリが足りませんでした。他のアプリやタブを閉じるか、設定で「標準」精度にしてください'
+      : '文字起こしに失敗しました。設定の「互換モード」をオンにして、続きから再開してください';
+    toast(friendly, 6000);
+    trans.lastError = friendly + '\n詳細：' + msg.slice(0,300);
     try{ trans.worker && trans.worker.terminate(); }catch(e){} trans.worker=null; trans.model='';
   }finally{
     trans.running=false; keepAwake(false);
-    if(cur && cur.id===r.id){ cur=r; updateTransUI(); }
+    if(cur && cur.id===r.id){ cur=r; updateTransUI(); if(trans.lastError){ $('dPText').textContent=trans.lastError; } }
+    trans.lastError='';
   }
 };
 function stopTranscribe(){
   if(!trans.running) return;
-  trans.running=false;
+  trans.running=false; trans.lastError='';
   try{ trans.worker.terminate(); }catch(e){} trans.worker=null; trans.model='';
   if(trans.reject) trans.reject(new Error('aborted'));
   toast('中断しました。続きから再開できます');
@@ -736,6 +814,7 @@ function renderDict(){
 $('dictAdd').onclick=()=>{ const l=store.get('dict',[]); l.push(['','']); store.set('dict',l); renderDict(); };
 document.querySelectorAll('input[name=model]').forEach(r=>{ r.onchange=()=>store.set('model',r.value); });
 $('optTs').onchange=e=>store.set('ts',e.target.checked);
+$('optSafe').onchange=e=>{ store.set('safe',e.target.checked); try{ trans.worker && trans.worker.terminate(); }catch(_){} trans.worker=null; trans.model=''; };
 async function showStorage(){
   try{
     const est = await navigator.storage.estimate();
@@ -753,7 +832,7 @@ $('btnClearModel').onclick=async()=>{
 $('btnSettings').onclick=()=>{
   if(rec.active){ toast('録音中は開けません'); return; }
   const m=store.get('model','base'); document.querySelectorAll('input[name=model]').forEach(r=>r.checked=r.value===m);
-  $('optTs').checked=store.get('ts',true);
+  $('optTs').checked=store.get('ts',true); $('optSafe').checked=store.get('safe',false);
   renderDict(); showStorage();
   $('settings').classList.add('on'); $('main').style.display='none'; window.scrollTo(0,0);
 };
