@@ -131,6 +131,7 @@ audio{width:100%;margin:6px 0 10px}
       <div class="row">
         <button class="btn pri" id="dRun">文字起こしを開始</button>
         <button class="btn" id="dStop" style="display:none">中断</button>
+        <button class="btn" id="dRestart" style="display:none">最初からやり直す</button>
       </div>
       <div class="prog"><i id="dProg"></i></div>
       <div class="ptext" id="dPText"></div>
@@ -483,6 +484,7 @@ function updateTransUI(){
   const pct = cur.blocks? Math.min(100, cur.doneBlocks/cur.blocks*100):0;
   $('dProg').style.width=pct+'%';
   $('dRun').style.display = trans.running?'none':'';
+  $('dRestart').style.display = (!trans.running && cur.doneBlocks>0 && cur.status!=='done')?'':'none';
   $('dStop').style.display = trans.running?'':'none';
   if(!trans.running){
     $('dRun').textContent = cur.status==='done' ? 'もう一度文字起こし' : cur.doneBlocks>0 ? '続きから文字起こし' : '文字起こしを開始';
@@ -818,6 +820,13 @@ function stopTranscribe(){
   updateTransUI();
 }
 $('dStop').onclick=stopTranscribe;
+$('dRestart').onclick=async()=>{
+  if(trans.running || !cur) return;
+  if(!confirm('途中までの文字起こしを消して、最初からやり直しますか？（録音は消えません）')) return;
+  cur.segments=[]; cur.doneBlocks=0; cur.status='new'; cur.text=''; cur.minutesEdited=false;
+  refreshMinutes(cur); $('dText').value=''; await putRec(cur);
+  updateTransUI(); $('dRun').click();
+};
 
 /* ---------- 設定画面 ---------- */
 function renderDict(){
