@@ -674,7 +674,8 @@ async function loadWasm(model){
 async function load(model, safe){
   if(asr && loaded===model) return;
   asr=null;
-  if(!safe && self.navigator && navigator.gpu){
+  const android = /Android/i.test(self.navigator.userAgent||'');
+  if(!safe && !android && self.navigator && navigator.gpu){
     try{
       asr = await pipeline('automatic-speech-recognition', model, { device:'webgpu', dtype:{encoder_model:'fp32', decoder_model_merged:'q4'}, progress_callback });
       device='webgpu';
@@ -745,7 +746,12 @@ $('dRun').onclick=async()=>{
   }
   if(!cur.blocks){ toast('音声データがありません'); return; }
   const r=cur; trans.running=true; trans.recId=r.id; updateTransUI(); keepAwake(true);
-  const modelKey = store.get('model','base'), model=MODELS[modelKey]||MODELS.base;
+  const lowMem = (navigator.deviceMemory||8) <= 4 || /Android/i.test(navigator.userAgent);
+  let modelKey = store.get('model','base');
+  if(modelKey==='small' && lowMem && !confirm('この端末ではメモリ不足でブラウザが止まる可能性があります。高精度のまま続けますか？（キャンセルで標準に切り替え）')){ modelKey='base'; store.set('model','base'); }
+  const model=MODELS[modelKey]||MODELS.base;
+  const runBlocks = (store.get('safe',false) || lowMem) ? 6 : RUN_BLOCKS;
+  store.set('crashGuard',{id:r.id, at:Date.now()});
   const w=getWorker();
   try{
     if(trans.model!==model){
@@ -754,7 +760,7 @@ $('dRun').onclick=async()=>{
     }
     const t0=Date.now(), startDone=r.doneBlocks;
     while(r.doneBlocks < r.blocks && trans.running){
-      const from=r.doneBlocks, to=Math.min(r.blocks, from+RUN_BLOCKS);
+      const from=r.doneBlocks, to=Math.min(r.blocks, from+runBlocks);
       const done=from-startDone, el=(Date.now()-t0)/1000;
       const remain = done>0 ? el/done*(r.blocks-from) : 0;
       $('dPText').textContent=`文字起こし中… ${fmtTs(from*10)} / ${fmtTs(r.duration)}` + (remain? `（残り約${Math.ceil(remain/60)}分）`:'');
@@ -782,7 +788,7 @@ $('dRun').onclick=async()=>{
     trans.lastError = friendly + '\n詳細：' + msg.slice(0,300);
     try{ trans.worker && trans.worker.terminate(); }catch(e){} trans.worker=null; trans.model='';
   }finally{
-    trans.running=false; keepAwake(false);
+    trans.running=false; keepAwake(false); store.set('crashGuard',null);
     if(cur && cur.id===r.id){ cur=r; updateTransUI(); if(trans.lastError){ $('dPText').textContent=trans.lastError; } }
     trans.lastError='';
   }
@@ -843,6 +849,15 @@ $('sBack').onclick=()=>{
 
 /* ---------- 起動 ---------- */
 if(!window.isSecureContext || !navigator.mediaDevices){ $('recHint').textContent='⚠ この開き方では録音できません。https:// のURL（GitHub Pagesなど）をChromeやSafariで開いてください'; }
+// 前回、文字起こし中にブラウザが落ちていたら軽い設定に切り替える
+(function(){
+  const g=store.get('crashGuard',null);
+  if(!g) return;
+  store.set('crashGuard',null);
+  store.set('safe',true); store.set('model','base');
+  $('recHint').textContent='前回の文字起こし中にブラウザが止まったため、軽量設定（互換モード・標準精度）に切り替えました。録音を開いて「続きから文字起こし」を押してください。';
+  setTimeout(()=>{ if(g.id) getRec(g.id).then(r=>{ if(r){ openDetail(r.id).then(()=>{ $('dPText').textContent='前回ブラウザが止まったため、軽量設定に切り替えました。「続きから文字起こし」を押してください'; }); } }); }, 300);
+})();
 renderList();
 </script>
 </body>
